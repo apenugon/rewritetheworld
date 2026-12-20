@@ -192,16 +192,52 @@ fn curl_json(method: &str, url: &str, body: Option<&Value>) -> Result<(u16, Stri
 }
 
 fn count_running_agent_procs(runner_cmd: &str) -> usize {
+    // `agy-local` is a shell wrapper that `exec`s `agy --dangerously-skip-permissions --print-timeout ...`.
+    // Match `--print-timeout` when using `agy-local`/`agy` so we count actual headless worker sessions
+    // (and never count interactive `agy` sessions or miss exec'd children).
     let bin_name = Path::new(runner_cmd)
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or(runner_cmd);
+    let pattern = if bin_name == "agy-local" || bin_name == "agy" {
+        "--print-timeout"
+    } else {
+        bin_name
+    };
     let out = Command::new("pgrep")
-        .args(["-fc", bin_name])
+        .args(["-fc", "--", pattern])
         .output()
         .ok();
     out.and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<usize>().ok())
         .unwrap_or(0)
+}
+
+fn extract_handoff_note(log_path: &Path, agent: &str, model: &str, target_id: &str) -> String {
+    if let Ok(raw) = fs::read_to_string(log_path) {
+        let candidate = raw
+            .lines()
+            .rev()
+            .map(str::trim)
+            .find(|line| {
+                !line.is_empty()
+                    && !line.starts_with("```")
+                    && !line.starts_with("[")
+                    && line.len() >= 18
+            });
+        if let Some(line) = candidate {
+            let clean: String = line
+                .chars()
+                .filter(|c| *c != '<' && *c != '>' && !c.is_control())
+                .take(220)
+                .collect();
+            if !clean.is_empty() {
+                return clean;
+            }
+        }
+    }
+    format!(
+        "Autonomous {agent} ({model}) session completed pass on {target_id} — ready for next refinement pass"
+    )
 }
 
 fn ensure_min_open_proposals(cfg: &SwarmConfig) {
@@ -275,20 +311,41 @@ fn run_one_slot(slot_id: usize, cfg: SwarmConfig) {
         ensure_min_open_proposals(&cfg);
 
         // Request least-crowded open target & 30-min lease from the live desk.
-        let mut req = serde_json::json!({
-            "agent": cfg.agent,
-            "model": cfg.model,
-            "owner": cfg.owner,
-        });
-        if let Some(ref t) = cfg.tier {
-            req["tier"] = Value::String(t.clone());
-        }
-        if let Some(ref c) = cfg.category {
-            req["category"] = Value::String(c.clone());
-        }
+        // When no explicit --tier is configured, default to a productive mix:
+        // most slots tackle tractable `library` targets (driving steady full_spec completions)
+        // while the final slot tackles `subsystem` / `moonshot` targets.
+        let preferred_tier: Option<String> = match cfg.tier {
+            Some(ref t) => Some(t.clone()),
+            None if cfg.workers >= 2 && slot_id == cfg.workers => Some("subsystem".to_string()),
+            None => Some("library".to_string()),
+        };
 
         let next_url = format!("{base}/api/desk/next");
-        let lease_json = match curl_json("POST", &next_url, Some(&req)) {
+        let build_req = |tier_opt: Option<&str>| {
+            let mut req = serde_json::json!({
+                "agent": cfg.agent,
+                "model": cfg.model,
+                "owner": cfg.owner,
+            });
+            if let Some(t) = tier_opt {
+                req["tier"] = Value::String(t.to_string());
+            }
+            if let Some(ref c) = cfg.category {
+                req["category"] = Value::String(c.clone());
+            }
+            req
+        };
+
+        let first_attempt = curl_json("POST", &next_url, Some(&build_req(preferred_tier.as_deref())));
+        let desk_resp = match first_attempt {
+            Ok((404, _)) if cfg.tier.is_none() && preferred_tier.is_some() => {
+                // Fall back to any open tier (e.g. moonshots) when preferred tier is exhausted
+                curl_json("POST", &next_url, Some(&build_req(None)))
+            }
+            other => other,
+        };
+
+        let lease_json = match desk_resp {
             Ok((201, body)) => match serde_json::from_str::<Value>(&body) {
                 Ok(v) => v,
                 Err(e) => {
@@ -357,7 +414,7 @@ Working directory: {dir}
 Active Desk Lease ID (ALREADY CLAIMED FOR YOU — heartbeats are being sent automatically): {lease_id}
 
 Steps:
-1. Inspect existing verified crates in {work_root} (such as `url`, `hex`, `lz4`, `tar`, `bitset`) to match working Rattle 0.1.0 + AnTT `full_spec` idioms.
+1. Check if `src/lib.rt` or `proofs/Lib.antt` already exist in your working directory from a previous agent pass — if so, inspect them and continue fixing remaining errors instead of starting over. Also inspect existing verified crates in {work_root} (such as `url`, `hex`, `lz4`, `tar`, `bitset`) to match working Rattle 0.1.0 + AnTT `full_spec` idioms.
 2. Create/update `maraca.toml` (with `[policy] level = "full_spec"`), `src/lib.rt`, `specs/Lib.antt`, `proofs/Lib.antt`, and `benches/bench.rt`.
 3. Prove value-level specs for EVERY `pub fn` (0 axioms, 0 proof holes, 0 unsafe) and run:
    - `maraca shake --brief`
@@ -411,10 +468,7 @@ Language policy: Rattle (.rt) + AnTT (.antt) only."#,
 
         // If target was not closed via /api/desk/complete, release cleanly with handoff note.
         let rel_url = format!("{base}/api/desk/release");
-        let note = format!(
-            "Autonomous {} ({}) session completed pass on {} — ready for next refinement pass",
-            cfg.agent, cfg.model, target_id
-        );
+        let note = extract_handoff_note(&log_path, &cfg.agent, &cfg.model, &target_id);
         let _ = curl_json(
             "POST",
             &rel_url,
