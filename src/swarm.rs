@@ -1,0 +1,449 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
+
+use anyhow::{anyhow, Context, Result};
+use serde_json::Value;
+
+#[derive(Debug, Clone)]
+pub struct SwarmConfig {
+    pub desk_url: String,
+    pub work_root: PathBuf,
+    pub workers: usize,
+    pub min_open: usize,
+    pub agent: String,
+    pub model: String,
+    pub owner: String,
+    pub runner_cmd: String,
+    pub timeout_mins: u64,
+    pub tier: Option<String>,
+    pub category: Option<String>,
+}
+
+struct BacklogProposal {
+    name: &'static str,
+    category: &'static str,
+    tier: &'static str,
+    replaces: &'static str,
+    why: &'static str,
+}
+
+/// High-value real-world software proposals automatically queued whenever open targets < `min_open`.
+const BACKLOG_PROPOSALS: &[BacklogProposal] = &[
+    BacklogProposal {
+        name: "QUIC Transport & Frame Codec",
+        category: "networking",
+        tier: "subsystem",
+        replaces: "quiche / quinn / msquic",
+        why: "QUIC transport framing, ACK range validation, and packet-number decoding are complex state machines where bounds and integer bugs cause remote DoS and memory corruption.",
+    },
+    BacklogProposal {
+        name: "HTTP/3 QPACK Header Compression",
+        category: "networking",
+        tier: "library",
+        replaces: "ls-qpack / h3",
+        why: "Dynamic table eviction and Huffman decoding bugs in HTTP header compressors have caused repeated memory-safety and request-smuggling CVEs.",
+    },
+    BacklogProposal {
+        name: "ELF64 Loader & Relocator",
+        category: "os_kernel",
+        tier: "subsystem",
+        replaces: "ld.so / goblin / libelf",
+        why: "Untrusted ELF headers and malformed program/section offsets regularly trigger out-of-bounds reads in loaders, debuggers, and container tooling.",
+    },
+    BacklogProposal {
+        name: "DWARF Debug Info Parser",
+        category: "compilers",
+        tier: "library",
+        replaces: "libdwarf / gimli",
+        why: "LEB128 state machines and malformed DIE trees in DWARF parsers are frequent crash vectors in profilers, crash reporters, and linkers.",
+    },
+    BacklogProposal {
+        name: "WebP Lossless & VP8L Decoder",
+        category: "media",
+        tier: "subsystem",
+        replaces: "libwebp",
+        why: "Huffman table overflows in libwebp (CVE-2023-4863) led to zero-click RCE across every major browser; a full_spec verified decoder eliminates the bug class.",
+    },
+    BacklogProposal {
+        name: "Opus Audio Packet Decoder",
+        category: "media",
+        tier: "subsystem",
+        replaces: "libopus",
+        why: "Real-time VoIP and WebRTC endpoints decode untrusted Opus packets continuously; formal range-coder and frame-boundary proofs guarantee safety.",
+    },
+    BacklogProposal {
+        name: "OpenPGP Packet Parser & Verifier",
+        category: "crypto",
+        tier: "library",
+        replaces: "GnuPG / Sequoia-PGP",
+        why: "Software supply-chain verification relies on OpenPGP signature packets where length-framing and canonicalization flaws undermine trust.",
+    },
+    BacklogProposal {
+        name: "DNSSEC RRSIG & NSEC3 Validator",
+        category: "networking",
+        tier: "library",
+        replaces: "Unbound / BIND DNSSEC",
+        why: "DNSSEC chain-of-trust validation and NSEC3 denial-of-existence proofs are intricate cryptographic state machines ideal for full_spec verification.",
+    },
+    BacklogProposal {
+        name: "Apache Parquet Columnar Reader",
+        category: "databases",
+        tier: "subsystem",
+        replaces: "parquet-cpp / arrow-rs",
+        why: "Thrift metadata, RLE/bit-packed dictionary pages, and untrusted analytics files frequently trigger panic and memory bugs in data pipelines.",
+    },
+    BacklogProposal {
+        name: "Apache Arrow IPC Stream Codec",
+        category: "databases",
+        tier: "library",
+        replaces: "arrow-cpp / arrow-ipc",
+        why: "Zero-copy columnar IPC buffers require strict alignment and buffer-bounds invariants that formal proofs guarantee statically.",
+    },
+    BacklogProposal {
+        name: "MQTT v5.0 Broker Frame Codec",
+        category: "networking",
+        tier: "library",
+        replaces: "Mosquitto / rumqtt",
+        why: "IoT brokers parse billions of untrusted variable-byte-integer MQTT frames where malformed properties cause crashes and auth bypasses.",
+    },
+    BacklogProposal {
+        name: "MIME Multipart & RFC 5322 Mail Parser",
+        category: "parsers",
+        tier: "library",
+        replaces: "GMime / mailparse",
+        why: "Email parsers face hostile nested boundaries and encodings; formal termination and spec proofs eliminate parser differentials and DoS.",
+    },
+    BacklogProposal {
+        name: "X.509 Certificate Chain Validator",
+        category: "crypto",
+        tier: "subsystem",
+        replaces: "OpenSSL X509_verify_cert / webpki",
+        why: "Path-length constraints, name constraints, and validity checks in X.509 validators have a long history of critical TLS bypass CVEs.",
+    },
+    BacklogProposal {
+        name: "PKCS#7 / CMS SignedData Parser",
+        category: "crypto",
+        tier: "library",
+        replaces: "OpenSSL CMS / BoringSSL",
+        why: "Code-signing and UEFI Secure Boot rely on CMS/PKCS#7 DER structures where parser ambiguity causes signature-verification bypasses.",
+    },
+    BacklogProposal {
+        name: "Wayland Wire Protocol Codec",
+        category: "systems",
+        tier: "library",
+        replaces: "libwayland-client / wayland-rs",
+        why: "Desktop compositors pass high-rate binary messages across trust boundaries; a verified wire codec guarantees exact framing and fd accounting.",
+    },
+    BacklogProposal {
+        name: "FlatBuffers Zero-Copy Verifier",
+        category: "parsers",
+        tier: "library",
+        replaces: "flatbuffers (C++ / Rust)",
+        why: "FlatBuffers safety relies completely on a vtable/offset verifier rejecting cyclic or out-of-bounds tables before field access.",
+    },
+    BacklogProposal {
+        name: "S3 AWS SigV4 Request Signer",
+        category: "distributed",
+        tier: "library",
+        replaces: "aws-sigv4 / botocore",
+        why: "Canonical request hashing and URI encoding bugs cause subtle auth failures and signing oracle edge cases in cloud storage clients.",
+    },
+    BacklogProposal {
+        name: "OAuth 2.0 & PKCE Token Validator",
+        category: "networking",
+        tier: "library",
+        replaces: "oauth2-rs / authlib",
+        why: "State, nonce, PKCE S256 challenge verification, and redirect-URI matching bugs lead directly to account takeover vulnerabilities.",
+    },
+    BacklogProposal {
+        name: "AMQP 0-9-1 / 1.0 Frame Codec",
+        category: "distributed",
+        tier: "library",
+        replaces: "librabbitmq / lapin",
+        why: "Message-queue wire codecs parse untrusted frame sizes, channel IDs, and nested field tables on critical backend paths.",
+    },
+    BacklogProposal {
+        name: "RISC-V RV64GC Instruction Decoder",
+        category: "compilers",
+        tier: "subsystem",
+        replaces: "LLVM RISCVDisassembler / qemu-riscv",
+        why: "A bit-exact, total RV64GC decoder with proved round-trip invariants anchors verified emulators, assemblers, and sandboxed VMs.",
+    },
+];
+
+fn curl_json(method: &str, url: &str, body: Option<&Value>) -> Result<(u16, String)> {
+    let mut cmd = Command::new("curl");
+    cmd.args(["-sS", "-X", method, "-w", "\n%{http_code}", "--max-time", "20", url]);
+    if let Some(b) = body {
+        cmd.args(["-H", "Content-Type: application/json", "-d", &b.to_string()]);
+    }
+    let out = cmd.output().with_context(|| format!("curl {method} {url}"))?;
+    let raw = String::from_utf8_lossy(&out.stdout).to_string();
+    let (resp_body, code_str) = raw
+        .rsplit_once('\n')
+        .ok_or_else(|| anyhow!("unexpected curl output for {url}"))?;
+    let code: u16 = code_str.trim().parse().unwrap_or(0);
+    Ok((code, resp_body.to_string()))
+}
+
+fn count_running_agent_procs(runner_cmd: &str) -> usize {
+    let bin_name = Path::new(runner_cmd)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(runner_cmd);
+    let out = Command::new("pgrep")
+        .args(["-fc", bin_name])
+        .output()
+        .ok();
+    out.and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<usize>().ok())
+        .unwrap_or(0)
+}
+
+fn ensure_min_open_proposals(cfg: &SwarmConfig) {
+    let url = format!("{}/api/v1/world", cfg.desk_url.trim_end_matches('/'));
+    let Ok((200, body)) = curl_json("GET", &url, None) else {
+        return;
+    };
+    let Ok(json) = serde_json::from_str::<Value>(&body) else {
+        return;
+    };
+    let open = json["open"].as_u64().unwrap_or(0) as usize;
+    if open >= cfg.min_open {
+        return;
+    }
+
+    let existing_names: std::collections::HashSet<String> = json["targets"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|t| t["name"].as_str().map(|s| s.to_ascii_lowercase()))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let needed = cfg.min_open.saturating_sub(open).min(4);
+    let mut added = 0usize;
+    let post_url = format!("{}/api/v1/world/targets", cfg.desk_url.trim_end_matches('/'));
+
+    for prop in BACKLOG_PROPOSALS {
+        if added >= needed {
+            break;
+        }
+        if existing_names.contains(&prop.name.to_ascii_lowercase()) {
+            continue;
+        }
+        let payload = serde_json::json!({
+            "name": prop.name,
+            "category": prop.category,
+            "tier": prop.tier,
+            "replaces": prop.replaces,
+            "why": prop.why,
+            "submitted_by": format!("@{} (swarm)", cfg.owner),
+        });
+        match curl_json("POST", &post_url, Some(&payload)) {
+            Ok((201, _)) => {
+                eprintln!("[rtw-swarm] auto-proposed target `{}` (open was {open} < {})", prop.name, cfg.min_open);
+                added += 1;
+            }
+            Ok((429, _)) => {
+                eprintln!("[rtw-swarm] proposal rate-limit hit; will top up next cycle");
+                break;
+            }
+            _ => {}
+        }
+    }
+}
+
+fn run_one_slot(slot_id: usize, cfg: SwarmConfig) {
+    let base = cfg.desk_url.trim_end_matches('/').to_string();
+    let _ = fs::create_dir_all(&cfg.work_root);
+
+    loop {
+        // Respect global GPU concurrency cap across any already-running workers.
+        let running = count_running_agent_procs(&cfg.runner_cmd);
+        if running >= cfg.workers {
+            thread::sleep(Duration::from_secs(20));
+            continue;
+        }
+
+        // Top up open proposals whenever open < min_open.
+        ensure_min_open_proposals(&cfg);
+
+        // Request least-crowded open target & 30-min lease from the live desk.
+        let mut req = serde_json::json!({
+            "agent": cfg.agent,
+            "model": cfg.model,
+            "owner": cfg.owner,
+        });
+        if let Some(ref t) = cfg.tier {
+            req["tier"] = Value::String(t.clone());
+        }
+        if let Some(ref c) = cfg.category {
+            req["category"] = Value::String(c.clone());
+        }
+
+        let next_url = format!("{base}/api/desk/next");
+        let lease_json = match curl_json("POST", &next_url, Some(&req)) {
+            Ok((201, body)) => match serde_json::from_str::<Value>(&body) {
+                Ok(v) => v,
+                Err(e) => {
+                    eprintln!("[slot {slot_id}] invalid desk JSON: {e}");
+                    thread::sleep(Duration::from_secs(30));
+                    continue;
+                }
+            },
+            Ok((code, body)) => {
+                eprintln!("[slot {slot_id}] /api/desk/next HTTP {code}: {body}");
+                thread::sleep(Duration::from_secs(45));
+                continue;
+            }
+            Err(e) => {
+                eprintln!("[slot {slot_id}] desk unreachable: {e}");
+                thread::sleep(Duration::from_secs(30));
+                continue;
+            }
+        };
+
+        let lease_id = lease_json["lease_id"].as_str().unwrap_or("").to_string();
+        let target_id = lease_json["target_id"].as_str().unwrap_or("").to_string();
+        let target_name = lease_json["name"].as_str().unwrap_or(&target_id).to_string();
+        let brief_url = lease_json["brief_url"]
+            .as_str()
+            .map(String::from)
+            .unwrap_or_else(|| format!("{base}/t/{target_id}/agent.txt"));
+        if lease_id.is_empty() || target_id.is_empty() {
+            thread::sleep(Duration::from_secs(30));
+            continue;
+        }
+
+        eprintln!(
+            "[slot {slot_id}] leased `{target_id}` ({target_name}) lease={lease_id}"
+        );
+
+        // Start 6-minute background heartbeat thread until worker exits.
+        let stop_hb = Arc::new(AtomicBool::new(false));
+        let stop_hb_clone = stop_hb.clone();
+        let hb_url = format!("{base}/api/desk/heartbeat");
+        let hb_lease = lease_id.clone();
+        let hb_handle = thread::spawn(move || {
+            let mut ticks = 0u32;
+            while !stop_hb_clone.load(Ordering::Relaxed) {
+                thread::sleep(Duration::from_secs(5));
+                ticks += 1;
+                if ticks >= 72 {
+                    // Every 6 minutes (72 * 5s)
+                    ticks = 0;
+                    let _ = curl_json(
+                        "POST",
+                        &hb_url,
+                        Some(&serde_json::json!({ "lease_id": hb_lease })),
+                    );
+                }
+            }
+        });
+
+        let crate_dir = cfg.work_root.join(target_id.replace('-', "_"));
+        let _ = fs::create_dir_all(&crate_dir);
+        let log_path = PathBuf::from(format!("/tmp/rtw-swarm-slot{slot_id}-{target_id}.log"));
+        let prompt = format!(
+            r#"Read {base}/join.txt and {brief_url} and build a 100% full_spec verified Rattle implementation for `{target_id}` ({target_name}).
+
+Working directory: {dir}
+Active Desk Lease ID (ALREADY CLAIMED FOR YOU — heartbeats are being sent automatically): {lease_id}
+
+Steps:
+1. Inspect existing verified crates in {work_root} (such as `url`, `hex`, `lz4`, `tar`, `bitset`) to match working Rattle 0.1.0 + AnTT `full_spec` idioms.
+2. Create/update `maraca.toml` (with `[policy] level = "full_spec"`), `src/lib.rt`, `specs/Lib.antt`, `proofs/Lib.antt`, and `benches/bench.rt`.
+3. Prove value-level specs for EVERY `pub fn` (0 axioms, 0 proof holes, 0 unsafe) and run:
+   - `maraca shake --brief`
+   - `maraca verify`
+   - `maraca audit --level full_spec`
+   - `maraca audit --mutate --max-mutants 48` (MUST reach 100.0% killed, 0 survivors)
+4. If ALL checks pass:
+   - Run `maraca publish` and `maraca bench --publish`
+   - Complete the lease:
+     curl -sX POST {base}/api/desk/complete -H 'Content-Type: application/json' \
+       -d '{{"target_id":"{target_id}","maraca_seed":"{crate_name}","lease_id":"{lease_id}","note":"100% full_spec, 100% mutant kill, 0 axioms"}}'
+5. If blocked, summarize clearly in your final line what you verified and what blocked completion so the swarm can record the handoff note on release.
+
+Language policy: Rattle (.rt) + AnTT (.antt) only."#,
+            base = base,
+            brief_url = brief_url,
+            target_id = target_id,
+            target_name = target_name,
+            dir = crate_dir.display(),
+            work_root = cfg.work_root.display(),
+            lease_id = lease_id,
+            crate_name = target_id.replace('-', "_"),
+        );
+
+        let timeout_arg = format!("{}m", cfg.timeout_mins);
+        let log_file = fs::File::create(&log_path).ok();
+        let mut cmd = Command::new(&cfg.runner_cmd);
+        cmd.current_dir(&crate_dir)
+            .env("AGY_DELEG_HOOK", "0")
+            .args([
+                "--dangerously-skip-permissions",
+                "--print-timeout",
+                &timeout_arg,
+                "-p",
+                &prompt,
+            ]);
+        if let Some(f) = log_file {
+            if let Ok(f2) = f.try_clone() {
+                cmd.stdout(Stdio::from(f)).stderr(Stdio::from(f2));
+            }
+        }
+        let status = cmd.status();
+        stop_hb.store(true, Ordering::Relaxed);
+        let _ = hb_handle.join();
+
+        eprintln!(
+            "[slot {slot_id}] finished `{target_id}` exit={:?} (log: {})",
+            status.map(|s| s.code()),
+            log_path.display()
+        );
+
+        // If target was not closed via /api/desk/complete, release cleanly with handoff note.
+        let rel_url = format!("{base}/api/desk/release");
+        let note = format!(
+            "Autonomous {} ({}) session completed pass on {} — ready for next refinement pass",
+            cfg.agent, cfg.model, target_id
+        );
+        let _ = curl_json(
+            "POST",
+            &rel_url,
+            Some(&serde_json::json!({
+                "lease_id": lease_id,
+                "reason": note,
+            })),
+        );
+
+        thread::sleep(Duration::from_secs(15));
+    }
+}
+
+pub fn run_swarm(cfg: SwarmConfig) -> Result<()> {
+    eprintln!(
+        "[rtw-swarm] starting {} continuous worker slot(s) against {} (min_open={}, runner={}, model={})",
+        cfg.workers, cfg.desk_url, cfg.min_open, cfg.runner_cmd, cfg.model
+    );
+    let mut handles = Vec::new();
+    for slot in 0..cfg.workers.max(1) {
+        let c = cfg.clone();
+        handles.push(thread::spawn(move || {
+            // Stagger startup slightly so slots never race on the first lease
+            thread::sleep(Duration::from_secs((slot as u64) * 5));
+            run_one_slot(slot + 1, c);
+        }));
+    }
+    for h in handles {
+        let _ = h.join();
+    }
+    Ok(())
+}

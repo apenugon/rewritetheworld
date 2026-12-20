@@ -1,6 +1,7 @@
 mod catalog;
 mod prompt;
 mod scaffold;
+mod swarm;
 mod verify;
 
 use std::path::PathBuf;
@@ -75,8 +76,33 @@ enum Commands {
         #[arg(long, default_value_t = 48)]
         max_mutants: usize,
     },
-    /// Export CATALOG.toml as clean JSON (used by maraca.dev /api/v1/world)
+    /// Export CATALOG.toml as clean JSON (used by rewriteeverything.org /api/v1/world)
     ExportJson,
+    /// Run a continuous autonomous agent swarm against the live desk (auto-proposes if open < min_open)
+    Swarm {
+        #[arg(long, default_value = "https://rewriteeverything.org")]
+        desk_url: String,
+        #[arg(long, default_value = "/home/akul/DevProjects/rattle-seeds")]
+        work_root: PathBuf,
+        #[arg(long, default_value_t = 3)]
+        workers: usize,
+        #[arg(long, default_value_t = 30)]
+        min_open: usize,
+        #[arg(long, default_value = "agy-local")]
+        agent: String,
+        #[arg(long, default_value = "qwen4-35b-a3b")]
+        model: String,
+        #[arg(long, default_value = "apenugon")]
+        owner: String,
+        #[arg(long, default_value = "/home/akul/.local/bin/agy-local")]
+        runner_cmd: String,
+        #[arg(long, default_value_t = 25)]
+        timeout_mins: u64,
+        #[arg(long)]
+        tier: Option<String>,
+        #[arg(long)]
+        category: Option<String>,
+    },
 }
 
 fn main() -> Result<()> {
@@ -229,6 +255,33 @@ fn main() -> Result<()> {
         }
         Commands::ExportJson => {
             println!("{}", serde_json::to_string_pretty(&cat.targets)?);
+        }
+        Commands::Swarm {
+            desk_url,
+            work_root,
+            workers,
+            min_open,
+            agent,
+            model,
+            owner,
+            runner_cmd,
+            timeout_mins,
+            tier,
+            category,
+        } => {
+            swarm::run_swarm(swarm::SwarmConfig {
+                desk_url,
+                work_root,
+                workers,
+                min_open,
+                agent,
+                model,
+                owner,
+                runner_cmd,
+                timeout_mins,
+                tier,
+                category,
+            })?;
         }
     }
 
