@@ -172,7 +172,7 @@ fn main() -> Result<()> {
                 );
                 println!("    {}", t.why);
                 println!(
-                    "    -> agent URL: https://rewriteeverything.com/bounties/{}/prompt.md",
+                    "    -> agent URL: https://rewriteeverything.org/bounties/{}/prompt.md",
                     t.id
                 );
                 println!("    -> local    : rtw scaffold {} && rtw prompt {}", t.id, t.id);
