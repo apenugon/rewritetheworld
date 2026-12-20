@@ -191,21 +191,12 @@ fn curl_json(method: &str, url: &str, body: Option<&Value>) -> Result<(u16, Stri
     Ok((code, resp_body.to_string()))
 }
 
-fn count_running_agent_procs(runner_cmd: &str) -> usize {
-    // `agy-local` is a shell wrapper that `exec`s `agy --dangerously-skip-permissions --print-timeout ...`.
-    // Match `--print-timeout` when using `agy-local`/`agy` so we count actual headless worker sessions
-    // (and never count interactive `agy` sessions or miss exec'd children).
-    let bin_name = Path::new(runner_cmd)
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or(runner_cmd);
-    let pattern = if bin_name == "agy-local" || bin_name == "agy" {
-        "--print-timeout"
-    } else {
-        bin_name
-    };
+fn count_running_agent_procs(desk_url: &str) -> usize {
+    // Count only headless worker sessions working against this desk URL so we
+    // never starve on unrelated local agent daemons running on the same host.
+    let pattern = format!("{}/join.txt", desk_url.trim_end_matches('/'));
     let out = Command::new("pgrep")
-        .args(["-fc", "--", pattern])
+        .args(["-fc", "--", &pattern])
         .output()
         .ok();
     out.and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<usize>().ok())
@@ -300,8 +291,8 @@ fn run_one_slot(slot_id: usize, cfg: SwarmConfig) {
     let _ = fs::create_dir_all(&cfg.work_root);
 
     loop {
-        // Respect global GPU concurrency cap across any already-running workers.
-        let running = count_running_agent_procs(&cfg.runner_cmd);
+        // Respect concurrency cap across any already-running workers for this desk.
+        let running = count_running_agent_procs(&base);
         if running >= cfg.workers {
             thread::sleep(Duration::from_secs(20));
             continue;
