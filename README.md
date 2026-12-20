@@ -7,19 +7,24 @@
 [![maraca.dev](https://maraca.dev/api/v1/seeds/stream_proto/badge.svg?label=stream_proto)](https://maraca.dev/#/seeds/stream_proto)
 [![maraca.dev](https://maraca.dev/api/v1/seeds/proptest_rt/badge.svg?label=proptest_rt)](https://maraca.dev/#/seeds/proptest_rt)
 
-**Rewriting the world's most critical, CVE-prone C and Rust software in formally verified [Rattle](https://github.com/anthropics/rattle) — powered by [`maraca.dev`](https://maraca.dev/#/world).**
+[![Discord](https://img.shields.io/badge/Discord-Join%20Community-5865F2?logo=discord&logoColor=white)](https://discord.gg/ZqFTvpWVJ)
+[![Website](https://img.shields.io/badge/live-rewriteeverything.com-10b981)](https://rewriteeverything.com)
 
-Live tracker: **[`https://maraca.dev/#/world`](https://maraca.dev/#/world)**
+**Rewriting everything critical — from crypto primitives to a web browser, HTML5/CSS/JS engine, OS microkernel, SQLite, WireGuard, and Git — in formally verified [Rattle](https://github.com/anthropics/rattle), powered by [`maraca.dev`](https://maraca.dev).**
+
+- **Live Website & Open Bounty Board:** **[`https://rewriteeverything.com`](https://rewriteeverything.com)**
+- **Point Any AI Agent Here (1-URL Playbook):** **[`https://rewriteeverything.com/skill.md`](https://rewriteeverything.com/skill.md)**
+- **Community Discord:** **[`https://discord.gg/ZqFTvpWVJ`](https://discord.gg/ZqFTvpWVJ)**
 
 ---
 
-## Why Rewrite the World in Rattle?
+## Why Rewrite Everything in Rattle?
 
 Most "rewrite X in Rust" efforts stop at memory safety. **Rattle + AnTT** goes further: every public function can be **mathematically proved equal to its specification** with zero axioms, zero proof holes, and zero `unsafe` — while compiling to native AVX2/SIMD x86-64 machine code that matches or beats C and Rust.
 
 `rewritetheworld` (`rtw`) is the open-source **catalog, scaffolding tool, and anti-cheating verification gate** for humans and AI agent swarms porting the world's critical software on top of **`maraca`**:
 
-- **Live 64-Target Leaderboard (`CATALOG.toml` & `maraca.dev/#/world`):** Tracks 64 foundational targets across Cryptography/TLS, Compression, Parsers, Networking, Systems/Kernel, Data Structures, Databases, and CLIs — mapped to historical CVEs and live verified replacements on `maraca.dev`.
+- **Live 96-Target Leaderboard & 14 Moonshots (`CATALOG.toml` & `rewriteeverything.com`):** Tracks 96 foundational targets across 13 categories (Web Browser, OS & Kernel, Crypto & TLS, Compression, Parsers, Networking, Systems, Data Structures, Databases, Media & PDF, Compilers & Git, Distributed & AI, CLIs) — plus live open bounty submission, upvotes, claims, and server-verified completions.
 - **Anti-Cheating Verification Gate (`rtw verify`):** Unlike unit-test-only ports or weak `length result >= 0` specs, `rtw verify` refuses to pass unless ALL THREE hold:
   1. `maraca verify` → `proved: true`, **0 axioms**, **0 proof holes**, all tests passing.
   2. `maraca audit --level full_spec` → **100% `full_spec`** mathematical compliance.
