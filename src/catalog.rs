@@ -33,11 +33,17 @@ impl TargetStatus {
     }
 }
 
+fn default_tier() -> String {
+    "library".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Target {
     pub id: String,
     pub name: String,
     pub category: String,
+    #[serde(default = "default_tier")]
+    pub tier: String,
     pub replaces: String,
     #[serde(default)]
     pub cves: Vec<String>,
@@ -70,6 +76,7 @@ pub struct CatalogSummary {
     pub full_spec: usize,
     pub verified: usize,
     pub open: usize,
+    pub moonshots: usize,
     pub completion_pct: f64,
     pub categories: Vec<CategoryStats>,
 }
@@ -95,6 +102,7 @@ impl Catalog {
         &self,
         category: Option<&str>,
         status: Option<&str>,
+        tier: Option<&str>,
         query: Option<&str>,
     ) -> Vec<&Target> {
         let q = query.map(|s| s.to_ascii_lowercase());
@@ -111,10 +119,15 @@ impl Catalog {
                         return false;
                     }
                 }
+                if let Some(tr) = tier {
+                    if !t.tier.eq_ignore_ascii_case(tr) {
+                        return false;
+                    }
+                }
                 if let Some(ref needle) = q {
                     let hay = format!(
-                        "{} {} {} {} {} {}",
-                        t.id, t.name, t.category, t.replaces, t.maraca_seed, t.why
+                        "{} {} {} {} {} {} {}",
+                        t.id, t.name, t.category, t.tier, t.replaces, t.maraca_seed, t.why
                     )
                     .to_ascii_lowercase();
                     if !hay.contains(needle) {
@@ -131,8 +144,12 @@ impl Catalog {
         let mut full_spec = 0usize;
         let mut verified = 0usize;
         let mut open = 0usize;
+        let mut moonshots = 0usize;
 
         for t in &self.targets {
+            if t.tier.eq_ignore_ascii_case("moonshot") {
+                moonshots += 1;
+            }
             let entry = by_cat
                 .entry(t.category.clone())
                 .or_insert_with(|| CategoryStats {
@@ -171,6 +188,7 @@ impl Catalog {
             full_spec,
             verified,
             open,
+            moonshots,
             completion_pct,
             categories: by_cat.into_values().collect(),
         }

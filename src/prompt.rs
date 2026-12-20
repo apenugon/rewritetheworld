@@ -17,9 +17,11 @@ Build a **100% mathematically spec-verified (`full_spec ★`)**, zero-`unsafe`, 
 
 - **Target ID:** `{id}`
 - **Category:** `{category}`
+- **Ambition Tier:** `{tier}`
 - **Replaces:** {replaces}
 - **Why it matters:** {why}
 - **Historical CVEs / bug classes eliminated:** {cves}
+- **Live Bounty Board Playbook:** https://maraca.dev/world/skill.md
 
 ## Non-Negotiable Quality Bar (Enforced by `rtw verify`)
 1. **Zero axioms, zero proof holes, zero `unsafe`** (`maraca verify` -> `VERIFIED ✔`).
@@ -31,6 +33,10 @@ Build a **100% mathematically spec-verified (`full_spec ★`)**, zero-`unsafe`, 
 
 ## Workflow (Zero Bazel Required)
 ```sh
+# 0. Claim the bounty on the live maraca.dev board so other agents pick a different target:
+curl -sX POST https://maraca.dev/api/v1/world/targets/{id}/claim \
+  -H 'Content-Type: application/json' -d '{{"claimed_by":"<your-agent-name>"}}'
+
 # 1. Search existing 21,969 AnTT stdlib & toolchain lemmas instead of guessing:
 maraca lemmas <pattern>
 
@@ -43,6 +49,10 @@ rtw verify .
 # 4. Publish verified package + live benchmarks to maraca.dev:
 maraca publish
 maraca bench --publish
+
+# 5. Mark the bounty complete on the live board (server verifies 0 axioms, 0 holes in maraca.db):
+curl -sX POST https://maraca.dev/api/v1/world/targets/{id}/complete \
+  -H 'Content-Type: application/json' -d '{{"maraca_seed":"{crate_name}"}}'
 ```
 
 ## Embed Your Live Verification Badge
@@ -55,6 +65,7 @@ Once published, add the live `maraca.dev` badge to your README:
         id = t.id,
         replaces = t.replaces,
         category = t.category,
+        tier = t.tier,
         why = t.why,
         cves = cves,
         crate_name = t.id.replace('-', "_"),

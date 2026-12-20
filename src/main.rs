@@ -33,13 +33,16 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// List targets (optionally filtered by category, status, or search query)
+    /// List targets (optionally filtered by category, status, tier, or search query)
     List {
         #[arg(long)]
         category: Option<String>,
         /// Filter by status: full_spec | verified | open
         #[arg(long)]
         status: Option<String>,
+        /// Filter by ambition tier: moonshot | subsystem | library | primitive
+        #[arg(long)]
+        tier: Option<String>,
         #[arg(long)]
         query: Option<String>,
         #[arg(long)]
@@ -51,6 +54,9 @@ enum Commands {
         limit: usize,
         #[arg(long)]
         category: Option<String>,
+        /// Filter by ambition tier: moonshot | subsystem | library | primitive
+        #[arg(long)]
+        tier: Option<String>,
     },
     /// Inspect full details, CVEs, and maraca.dev link for one target
     Show { id: String },
@@ -87,13 +93,14 @@ fn main() -> Result<()> {
                 println!("  REWRITE THE WORLD IN RATTLE  ·  powered by https://maraca.dev");
                 println!("==================================================================");
                 println!(
-                    "  Progress : {}/{} verified ({:.1}%)  |  ★ {} full_spec  ·  ✔ {} verified  ·  ○ {} open",
+                    "  Progress : {}/{} verified ({:.1}%)  |  ★ {} full_spec  ·  ✔ {} verified  ·  ○ {} open  ·  🚀 {} moonshots",
                     s.full_spec + s.verified,
                     s.total,
                     s.completion_pct,
                     s.full_spec,
                     s.verified,
-                    s.open
+                    s.open,
+                    s.moonshots
                 );
                 println!("------------------------------------------------------------------");
                 for c in &s.categories {
@@ -114,10 +121,16 @@ fn main() -> Result<()> {
         Commands::List {
             category,
             status,
+            tier,
             query,
             json,
         } => {
-            let items = cat.filter(category.as_deref(), status.as_deref(), query.as_deref());
+            let items = cat.filter(
+                category.as_deref(),
+                status.as_deref(),
+                tier.as_deref(),
+                query.as_deref(),
+            );
             if json {
                 println!("{}", serde_json::to_string_pretty(&items)?);
             } else {
@@ -128,18 +141,23 @@ fn main() -> Result<()> {
                         format!("maraca add {}", t.maraca_seed)
                     };
                     println!(
-                        "{}  {:<18} {:<12} {:<28} {}",
+                        "{}  {:<18} {:<12} {:<10} {:<28} {}",
                         t.status.badge(),
                         t.id,
                         t.category,
+                        t.tier,
                         t.replaces,
                         seed
                     );
                 }
             }
         }
-        Commands::Next { limit, category } => {
-            let items = cat.filter(category.as_deref(), Some("open"), None);
+        Commands::Next {
+            limit,
+            category,
+            tier,
+        } => {
+            let items = cat.filter(category.as_deref(), Some("open"), tier.as_deref(), None);
             println!("Top open Rewrite-the-World bounties (showing up to {}):", limit);
             println!();
             for t in items.into_iter().take(limit) {
@@ -148,9 +166,16 @@ fn main() -> Result<()> {
                 } else {
                     format!(" [{}]", t.cves.join(", "))
                 };
-                println!("  ○ {:<16} {:<12} replaces {}{}", t.id, t.category, t.replaces, cve_str);
+                println!(
+                    "  ○ {:<16} {:<12} [{:<9}] replaces {}{}",
+                    t.id, t.category, t.tier, t.replaces, cve_str
+                );
                 println!("    {}", t.why);
-                println!("    -> start: rtw scaffold {} && rtw prompt {}", t.id, t.id);
+                println!(
+                    "    -> agent URL: https://maraca.dev/world/bounties/{}/prompt.md",
+                    t.id
+                );
+                println!("    -> local    : rtw scaffold {} && rtw prompt {}", t.id, t.id);
                 println!();
             }
         }
@@ -160,6 +185,7 @@ fn main() -> Result<()> {
             };
             println!("{} ({}) — {}", t.name, t.id, t.status.badge().trim());
             println!("  Category : {}", t.category);
+            println!("  Tier     : {}", t.tier);
             println!("  Replaces : {}", t.replaces);
             if !t.cves.is_empty() {
                 println!("  CVEs     : {}", t.cves.join(", "));
