@@ -413,19 +413,24 @@ Working directory: {dir}
 Active Desk Lease ID (ALREADY CLAIMED FOR YOU — heartbeats are being sent automatically): {lease_id}
 
 Steps:
-1. Check if `src/lib.rt` or `proofs/Lib.antt` already exist in your working directory from a previous agent pass — if so, inspect them and continue fixing remaining errors instead of starting over. Also inspect existing verified crates in {work_root} (such as `url`, `hex`, `lz4`, `tar`, `bitset`) to match working Rattle 0.1.0 + AnTT `full_spec` idioms.
+1. Read the REQUIRED VERIFICATION CONTRACT in {brief_url} carefully (layers, minimum full_spec pub fns, standalone AnTT theorems, and conformance test vectors). Check if `src/lib.rt` or `proofs/Lib.antt` already exist in your working directory from a previous agent pass — if so, continue adding missing layers/proofs instead of starting over. Also inspect existing verified crates in {work_root} (such as `url`, `hex`, `lz4`, `tar`, `bitset`) to match working Rattle 0.1.0 + AnTT `full_spec` idioms.
 2. Create/update `maraca.toml` (with `[policy] level = "full_spec"`), `src/lib.rt`, `specs/Lib.antt`, `proofs/Lib.antt`, and `benches/bench.rt`.
-3. Prove value-level specs for EVERY `pub fn` (0 axioms, 0 proof holes, 0 unsafe) and run:
-   - `maraca shake --brief`
-   - `maraca verify`
-   - `maraca audit --level full_spec`
-   - `maraca audit --mutate --max-mutants 48` (MUST reach 100.0% killed, 0 survivors)
-4. If ALL checks pass:
+3. Strict anti-cheating verification rules (enforced server-side by `/api/desk/complete` — partial stubs will be rejected with HTTP 422):
+   - NEVER use `Ok _` or `Some _` wildcards on non-unit `Result<T, E>` / `Option<T>` — bind and constrain the returned payload value (`| Ok val ↦ ...`).
+   - Prove EVERY required verification layer listed in {brief_url} (0 axioms, 0 proof holes, 0 unsafe).
+   - Prove standalone mathematical theorems in `proofs/Lib.antt` (e.g. round-trip `decode(encode(x)) ≡ some x`, soundness, completeness — distinct from compiler `-goal` obligations).
+   - Add real `#[test]` conformance test vectors (valid inputs + malformed/edge cases) meeting the target minimum.
+   - Run and pass ALL of:
+     - `maraca shake --brief`
+     - `maraca verify`
+     - `maraca audit --level full_spec`
+     - `maraca audit --mutate --max-mutants 48` (MUST reach 100.0% killed, 0 survivors)
+4. ONLY if ALL contract layers, standalone theorems, conformance tests, and audits pass:
    - Run `maraca publish` and `maraca bench --publish`
    - Complete the lease:
      curl -sX POST {base}/api/desk/complete -H 'Content-Type: application/json' \
-       -d '{{"target_id":"{target_id}","maraca_seed":"{crate_name}","lease_id":"{lease_id}","note":"100% full_spec, 100% mutant kill, 0 axioms"}}'
-5. If blocked, summarize clearly in your final line what you verified and what blocked completion so the swarm can record the handoff note on release.
+       -d '{{"target_id":"{target_id}","maraca_seed":"{crate_name}","lease_id":"{lease_id}","note":"All verification layers proved, standalone AnTT theorems + conformance tests passing"}}'
+5. If you only completed SOME layers before timing out, DO NOT try to close the target early — summarize cleanly in your final line which layers are complete and which remain so the swarm records an honest layer-by-layer handoff note on release.
 
 Language policy: Rattle (.rt) + AnTT (.antt) only."#,
             base = base,
