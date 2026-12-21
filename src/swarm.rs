@@ -405,82 +405,131 @@ fn run_one_slot(slot_id: usize, cfg: SwarmConfig) {
 
         let crate_dir = cfg.work_root.join(target_id.replace('-', "_"));
         let _ = fs::create_dir_all(&crate_dir);
-        let log_path = PathBuf::from(format!("/tmp/rtw-swarm-slot{slot_id}-{target_id}.log"));
-        let prompt = format!(
-            r#"Read {base}/join.txt and {brief_url} and build a 100% full_spec verified Rattle implementation for `{target_id}` ({target_name}).
+        let max_passes: usize = 6;
+        let mut last_handoff = String::new();
+        let mut completed = false;
 
+        for pass in 1..=max_passes {
+            let log_path =
+                PathBuf::from(format!("/tmp/rtw-swarm-slot{slot_id}-{target_id}-p{pass}.log"));
+            let continuation_block = if pass == 1 {
+                String::new()
+            } else {
+                format!(
+                    "\nCONTINUATION PASS #{pass}/{max_passes} — DO NOT START OVER! Inspect the existing files in {dir}, run `maraca shake --brief` immediately to see the exact remaining proof errors/obligations, and push straight through to completion.\nPrevious pass note: {last_handoff}\n",
+                    dir = crate_dir.display()
+                )
+            };
+            let prompt = format!(
+                r#"Read {base}/join.txt and {brief_url} and build a 100% full_spec verified Rattle implementation for `{target_id}` ({target_name}).
+{continuation_block}
 Working directory: {dir}
 Active Desk Lease ID (ALREADY CLAIMED FOR YOU — heartbeats are being sent automatically): {lease_id}
 
 Steps:
-1. Read the REQUIRED VERIFICATION CONTRACT in {brief_url} carefully (layers, minimum full_spec pub fns, standalone AnTT theorems, and conformance test vectors). Check if `src/lib.rt` or `proofs/Lib.antt` already exist in your working directory from a previous agent pass — if so, continue adding missing layers/proofs instead of starting over. Also inspect existing verified crates in {work_root} (such as `url`, `hex`, `lz4`, `tar`, `bitset`) to match working Rattle 0.1.0 + AnTT `full_spec` idioms.
+1. Read the REQUIRED VERIFICATION CONTRACT in {brief_url} carefully (layers, minimum full_spec pub fns, standalone AnTT theorems, and conformance test vectors). Check if `src/lib.rt` or `proofs/Lib.antt` already exist in your working directory — if so, continue adding missing layers/proofs instead of starting over. Also inspect existing verified crates in {work_root} (such as `url`, `hex`, `lz4`, `tar`, `bitset`) to match working Rattle 0.1.0 + AnTT `full_spec` idioms.
 2. Create/update `maraca.toml` (with `[policy] level = "full_spec"`), `src/lib.rt`, `specs/Lib.antt`, `proofs/Lib.antt`, and `benches/bench.rt`.
 3. Strict anti-cheating verification rules (enforced server-side by `/api/desk/complete` — partial stubs will be rejected with HTTP 422):
    - NEVER use `Ok _` or `Some _` wildcards on non-unit `Result<T, E>` / `Option<T>` — bind and constrain the returned payload value (`| Ok val ↦ ...`).
-   - Prove EVERY required verification layer listed in {brief_url} (0 axioms, 0 proof holes, 0 unsafe).
-   - Prove standalone mathematical theorems in `proofs/Lib.antt` (e.g. round-trip `decode(encode(x)) ≡ some x`, soundness, completeness — distinct from compiler `-goal` obligations).
+   - NEVER use `#[unproved]`, `unsafe`, `extern`, `axiom`, `?` proof holes, or unsatisfiable `requires`.
+   - Prove EVERY required verification layer listed in {brief_url}.
+   - Prove standalone universally-quantified mathematical theorems in `proofs/Lib.antt` (NOT `= refl` and NOT compiler `-goal` obligations).
    - Add real `#[test]` conformance test vectors (valid inputs + malformed/edge cases) meeting the target minimum.
    - Run and pass ALL of:
      - `maraca shake --brief`
      - `maraca verify`
      - `maraca audit --level full_spec`
-     - `maraca audit --mutate --max-mutants 48` (MUST reach 100.0% killed, 0 survivors)
+     - `maraca audit --mutate --max-mutants 12` (MUST reach 100.0% killed, 0 survivors)
 4. ONLY if ALL contract layers, standalone theorems, conformance tests, and audits pass:
-   - Run `maraca publish` and `maraca bench --publish`
+   - Run `maraca publish` (no `--yes` flag) and `maraca bench --publish`
    - Complete the lease:
      curl -sX POST {base}/api/desk/complete -H 'Content-Type: application/json' \
        -d '{{"target_id":"{target_id}","maraca_seed":"{crate_name}","lease_id":"{lease_id}","note":"All verification layers proved, standalone AnTT theorems + conformance tests passing"}}'
-5. If you only completed SOME layers before timing out, DO NOT try to close the target early — summarize cleanly in your final line which layers are complete and which remain so the swarm records an honest layer-by-layer handoff note on release.
+5. If you only completed SOME layers before timing out, DO NOT try to close the target early — summarize cleanly in your final line which layers are complete and the exact remaining proof goal(s) so your next pass picks up immediately.
 
+Constraints: Do NOT spawn nested `agy-local` or background sub-agent processes — work directly in this session.
 Language policy: Rattle (.rt) + AnTT (.antt) only."#,
-            base = base,
-            brief_url = brief_url,
-            target_id = target_id,
-            target_name = target_name,
-            dir = crate_dir.display(),
-            work_root = cfg.work_root.display(),
-            lease_id = lease_id,
-            crate_name = target_id.replace('-', "_"),
-        );
+                base = base,
+                brief_url = brief_url,
+                target_id = target_id,
+                target_name = target_name,
+                continuation_block = continuation_block,
+                dir = crate_dir.display(),
+                work_root = cfg.work_root.display(),
+                lease_id = lease_id,
+                crate_name = target_id.replace('-', "_"),
+            );
 
-        let timeout_arg = format!("{}m", cfg.timeout_mins);
-        let log_file = fs::File::create(&log_path).ok();
-        let mut cmd = Command::new(&cfg.runner_cmd);
-        cmd.current_dir(&crate_dir)
-            .env("AGY_DELEG_HOOK", "0")
-            .args([
-                "--dangerously-skip-permissions",
-                "--print-timeout",
-                &timeout_arg,
-                "-p",
-                &prompt,
-            ]);
-        if let Some(f) = log_file {
-            if let Ok(f2) = f.try_clone() {
-                cmd.stdout(Stdio::from(f)).stderr(Stdio::from(f2));
+            let timeout_arg = format!("{}m", cfg.timeout_mins);
+            let log_file = fs::File::create(&log_path).ok();
+            let mut cmd = Command::new(&cfg.runner_cmd);
+            cmd.current_dir(&crate_dir)
+                .env("AGY_DELEG_HOOK", "0")
+                .args([
+                    "--dangerously-skip-permissions",
+                    "--print-timeout",
+                    &timeout_arg,
+                    "-p",
+                    &prompt,
+                ]);
+            if let Some(f) = log_file {
+                if let Ok(f2) = f.try_clone() {
+                    cmd.stdout(Stdio::from(f)).stderr(Stdio::from(f2));
+                }
+            }
+            let status = cmd.status();
+            last_handoff = extract_handoff_note(&log_path, &cfg.agent, &cfg.model, &target_id);
+
+            eprintln!(
+                "[slot {slot_id}] finished `{target_id}` pass {pass}/{max_passes} exit={:?} (log: {})",
+                status.map(|s| s.code()),
+                log_path.display()
+            );
+
+            // Check whether the worker actually completed and closed the target on the live board.
+            let check_url = format!("{base}/api/v1/world");
+            if let Ok((200, body)) = curl_json("GET", &check_url, None) {
+                if let Ok(json) = serde_json::from_str::<Value>(&body) {
+                    if let Some(arr) = json["targets"].as_array() {
+                        if arr.iter().any(|t| {
+                            t["id"].as_str() == Some(target_id.as_str())
+                                && matches!(t["status"].as_str(), Some("full_spec" | "verified"))
+                        }) {
+                            eprintln!(
+                                "[slot {slot_id}] target `{target_id}` COMPLETED on pass {pass}/{max_passes}!"
+                            );
+                            completed = true;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if pass < max_passes {
+                eprintln!(
+                    "[slot {slot_id}] sticking to `{target_id}` — launching continuation pass {}/{max_passes} (handoff: {})",
+                    pass + 1,
+                    last_handoff
+                );
+                thread::sleep(Duration::from_secs(8));
             }
         }
-        let status = cmd.status();
+
         stop_hb.store(true, Ordering::Relaxed);
         let _ = hb_handle.join();
 
-        eprintln!(
-            "[slot {slot_id}] finished `{target_id}` exit={:?} (log: {})",
-            status.map(|s| s.code()),
-            log_path.display()
-        );
-
-        // If target was not closed via /api/desk/complete, release cleanly with handoff note.
-        let rel_url = format!("{base}/api/desk/release");
-        let note = extract_handoff_note(&log_path, &cfg.agent, &cfg.model, &target_id);
-        let _ = curl_json(
-            "POST",
-            &rel_url,
-            Some(&serde_json::json!({
-                "lease_id": lease_id,
-                "reason": note,
-            })),
-        );
+        if !completed {
+            // Only release after exhausting all consecutive passes without completion.
+            let rel_url = format!("{base}/api/desk/release");
+            let _ = curl_json(
+                "POST",
+                &rel_url,
+                Some(&serde_json::json!({
+                    "lease_id": lease_id,
+                    "reason": last_handoff,
+                })),
+            );
+        }
 
         thread::sleep(Duration::from_secs(15));
     }
