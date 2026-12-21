@@ -310,12 +310,10 @@ fn run_one_slot(slot_id: usize, cfg: SwarmConfig) {
         ensure_min_open_proposals(&cfg);
 
         // Request least-crowded open target & 30-min lease from the live desk.
-        // When no explicit --tier is configured, default to a productive mix:
-        // most slots tackle tractable `library` targets (driving steady full_spec completions)
-        // while the final slot tackles `subsystem` / `moonshot` targets.
+        // When no explicit --tier is configured, tackle tractable `library` targets first
+        // (falls back automatically to `subsystem` / `moonshot` once all libraries are cleared).
         let preferred_tier: Option<String> = match cfg.tier {
             Some(ref t) => Some(t.clone()),
-            None if cfg.workers >= 2 && slot_id == cfg.workers => Some("subsystem".to_string()),
             None => Some("library".to_string()),
         };
 
@@ -440,12 +438,18 @@ Steps:
      - `maraca verify`
      - `maraca audit --level full_spec`
      - `maraca audit --mutate --max-mutants 12` (MUST reach 100.0% killed, 0 survivors)
-4. ONLY if ALL contract layers, standalone theorems, conformance tests, and audits pass:
+4. AnTT Proof & Layout Cheatsheet (avoid common traps that burn passes):
+   - ALWAYS put ALL `from ... use ...` imports at the top of `proofs/Lib.antt` ABOVE `mod proofs where` (never mix `from` lines inside/below `mod proofs`).
+   - Keep `specs/Lib.antt` pure and structural: prefer direct index-based `get_or bs i 0` + fixed-step/count-up recursive helpers so loop-preserved goals unfold directly in 1 step.
+   - For byte-building `Vec<u8>` loops, use an explicit `mut i = 0usize; while i < n` with invariant `(i ≤ n) × (out.now ≡ spec_prefix ... i)` and prove `take (suc i) xs ≡ take i xs ++ [x]` via a 5-line helper lemma in `proofs/Lib.antt`.
+   - When `grind` says `these don't unfold here`, add `unfolding <fn_name>` on the line above the proof. When `grind` says `did not look into ...`, instantiate the helper lemma explicitly (`let h = my_lemma arg1 arg2 in grind (h, ...)`).
+   - For standalone theorems in `proofs/Lib.antt`, prove universally quantified `(x : ℕ) → ...` round-trip / soundness / injectivity theorems using `elim` / `grind` (NEVER `= refl` on ground constants).
+5. ONLY if ALL contract layers, standalone theorems, conformance tests, and audits pass:
    - Run `maraca publish` (no `--yes` flag) and `maraca bench --publish`
    - Complete the lease:
      curl -sX POST {base}/api/desk/complete -H 'Content-Type: application/json' \
        -d '{{"target_id":"{target_id}","maraca_seed":"{crate_name}","lease_id":"{lease_id}","note":"All verification layers proved, standalone AnTT theorems + conformance tests passing"}}'
-5. If you only completed SOME layers before timing out, DO NOT try to close the target early AND DO NOT call `/api/desk/release` — the orchestrator holds your lease across continuation passes. Summarize cleanly in your final line which layers are complete and the exact remaining proof goal(s) so your next pass picks up immediately.
+6. If you only completed SOME layers before timing out, DO NOT try to close the target early AND DO NOT call `/api/desk/release` — the orchestrator holds your lease across continuation passes. Summarize cleanly in your final line which layers are complete and the exact remaining proof goal(s) so your next pass picks up immediately.
 
 Constraints: Do NOT spawn nested `agy-local` or background sub-agent processes — work directly in this session.
 Language policy: Rattle (.rt) + AnTT (.antt) only."#,
