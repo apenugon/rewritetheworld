@@ -212,7 +212,11 @@ fn extract_handoff_note(log_path: &Path, agent: &str, model: &str, target_id: &s
             .find(|line| {
                 !line.is_empty()
                     && !line.starts_with("```")
-                    && !line.starts_with("[")
+                    && !line.starts_with('[')
+                    && !line.starts_with("AGY_ERROR:")
+                    && !line.starts_with('{')
+                    && !line.contains("\"short_error\"")
+                    && !line.contains("error: interrupted")
                     && line.len() >= 18
             });
         if let Some(line) = candidate {
