@@ -214,8 +214,12 @@ fn extract_handoff_note(log_path: &Path, agent: &str, model: &str, target_id: &s
                     && !line.starts_with("```")
                     && !line.starts_with('[')
                     && !line.starts_with("AGY_ERROR:")
+                    && !line.starts_with("error:")
+                    && !line.starts_with("terminating ")
+                    && !line.starts_with("root agent idle")
                     && !line.starts_with('{')
                     && !line.contains("\"short_error\"")
+                    && !line.contains("print timeout")
                     && !line.contains("error: interrupted")
                     && line.len() >= 18
             });
