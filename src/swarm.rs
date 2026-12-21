@@ -445,7 +445,7 @@ Steps:
    - Complete the lease:
      curl -sX POST {base}/api/desk/complete -H 'Content-Type: application/json' \
        -d '{{"target_id":"{target_id}","maraca_seed":"{crate_name}","lease_id":"{lease_id}","note":"All verification layers proved, standalone AnTT theorems + conformance tests passing"}}'
-5. If you only completed SOME layers before timing out, DO NOT try to close the target early — summarize cleanly in your final line which layers are complete and the exact remaining proof goal(s) so your next pass picks up immediately.
+5. If you only completed SOME layers before timing out, DO NOT try to close the target early AND DO NOT call `/api/desk/release` — the orchestrator holds your lease across continuation passes. Summarize cleanly in your final line which layers are complete and the exact remaining proof goal(s) so your next pass picks up immediately.
 
 Constraints: Do NOT spawn nested `agy-local` or background sub-agent processes — work directly in this session.
 Language policy: Rattle (.rt) + AnTT (.antt) only."#,
