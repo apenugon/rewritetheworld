@@ -444,12 +444,18 @@ Steps:
    - For byte-building `Vec<u8>` loops, use an explicit `mut i = 0usize; while i < n` with invariant `(i ≤ n) × (out.now ≡ spec_prefix ... i)` and prove `take (suc i) xs ≡ take i xs ++ [x]` via a 5-line helper lemma in `proofs/Lib.antt`.
    - When `grind` says `these don't unfold here`, add `unfolding <fn_name>` on the line above the proof. When `grind` says `did not look into ...`, instantiate the helper lemma explicitly (`let h = my_lemma arg1 arg2 in grind (h, ...)`).
    - For standalone theorems in `proofs/Lib.antt`, prove universally quantified `(x : ℕ) → ...` round-trip / soundness / injectivity theorems using `elim` / `grind` (NEVER `= refl` on ground constants).
-5. ONLY if ALL contract layers, standalone theorems, conformance tests, and audits pass:
-   - Run `maraca publish` (no `--yes` flag) and `maraca bench --publish`
+5. Performance & Head-to-Head Benchmarking (SPEED IS A CORE GOAL):
+   - Write `benches/bench.rt` benchmarking EVERY `pub fn` (emitting `BENCH <fn> <ns_per_op> [mb_s]`) and benchmark head-to-head against the fastest external implementation in Rust/C (built in `/tmp/rtw-baseline-{target_id}` with `RUSTFLAGS="-C target-cpu=native"` `-O3` + `lto="fat"`, identical inputs & checksums).
+   - Optimize hot paths (SWAR, lookup tables, branchless ops, proved bounds-check elimination, zero unnecessary allocations) aiming to match or beat the fastest reference (`speedup_x >= 1.0`) without weakening any spec or proof.
+   - Remove `/tmp/rtw-baseline-{target_id}` before publishing so only Rattle/AnTT files go into the package.
+6. ONLY if ALL contract layers, standalone theorems, conformance tests, and audits pass:
+   - Run `maraca publish` (no `--yes` flag)
+   - Publish head-to-head benchmark JSON (`baseline_name`, `baseline_ns_per_op`, `speedup_x` for every `pub fn`):
+     `maraca bench --from-json bench-results.json --publish --notes "head-to-head vs <baseline_name> (-O3 native)"` (or `maraca bench --publish` if no JSON)
    - Complete the lease:
      curl -sX POST {base}/api/desk/complete -H 'Content-Type: application/json' \
-       -d '{{"target_id":"{target_id}","maraca_seed":"{crate_name}","lease_id":"{lease_id}","note":"All verification layers proved, standalone AnTT theorems + conformance tests passing"}}'
-6. If you only completed SOME layers before timing out, DO NOT try to close the target early AND DO NOT call `/api/desk/release` — the orchestrator holds your lease across continuation passes. Summarize cleanly in your final line which layers are complete and the exact remaining proof goal(s) so your next pass picks up immediately.
+       -d '{{"target_id":"{target_id}","maraca_seed":"{crate_name}","lease_id":"{lease_id}","note":"All verification layers proved, standalone AnTT theorems + conformance tests + head-to-head benchmarks passing"}}'
+7. If you only completed SOME layers before timing out, DO NOT try to close the target early AND DO NOT call `/api/desk/release` — the orchestrator holds your lease across continuation passes. Summarize cleanly in your final line which layers are complete and the exact remaining proof goal(s) so your next pass picks up immediately.
 
 Constraints: Do NOT spawn nested `agy-local` or background sub-agent processes — work directly in this session.
 Language policy: Rattle (.rt) + AnTT (.antt) only."#,

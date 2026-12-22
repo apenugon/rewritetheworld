@@ -31,7 +31,7 @@ Build a **100% mathematically spec-verified (`full_spec ★`)**, zero-`unsafe`, 
    - Every `pub fn` must be proved equal to an exact functional specification in `specs/Lib.antt` (pinning every output byte/field and every error variant — NO bounds-only `length result >= 0` or vacuous contracts).
 3. **100.0% AnTT proof-level mutation kill rate** (`maraca audit --mutate --max-mutants 48` -> **0 survivors**).
 4. **Compose existing proved dependencies from `maraca.dev`** via `maraca add <seed>` (e.g., `sha256`, `crc32`, `base64`, `hex`, `hmac`, `blake3`, `lz4`, `url`, `bitset`, `btree_map`) instead of re-implementing primitives.
-5. **Fast by design:** Optimize hot loops (avoid unnecessary allocations, use stack buffers / SIMD where helpful) and include `benches/bench.rt` so `maraca bench --publish` records real throughput on `maraca.dev`.
+5. **Faster than the fastest existing implementation:** The #1 selling point of Rewrite Everything + `maraca.dev` is **formal verification AND raw speed**. Benchmark EVERY `pub fn` in `benches/bench.rt` head-to-head against the fastest external implementation (crates.io / C / SIMD compiled `-O3 -C target-cpu=native -C lto=fat`, bit-for-bit identical outputs), optimize hot paths (SWAR 64-bit loops, slice-by-8 tables, branchless ops, proved bounds-check elimination, verified x86-64 `asm fn` where supported) aiming for `speedup_x >= 1.0`, and publish head-to-head results with `maraca bench --from-json bench-results.json --publish` (including `baseline_name`, `baseline_ns_per_op`, `speedup_x`).
 
 ## Workflow (Zero Bazel Required)
 ```sh
@@ -48,9 +48,9 @@ maraca shake --brief
 # 3. Run the strict anti-cheating gate (verify + full_spec + 100% mutation kill):
 rtw verify .
 
-# 4. Publish verified package + live benchmarks to maraca.dev:
+# 4. Benchmark head-to-head vs fastest external library & optimize to beat it, then publish:
 maraca publish
-maraca bench --publish
+maraca bench --from-json bench-results.json --publish --notes "head-to-head vs <fastest-lib> (-O3 native)"
 
 # 5. Mark the bounty complete on the live board (server verifies 0 axioms, 0 holes in maraca.db):
 curl -sX POST https://rewriteeverything.org/api/v1/world/targets/{id}/complete \
